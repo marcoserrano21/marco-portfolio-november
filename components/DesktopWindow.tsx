@@ -1,0 +1,208 @@
+"use client";
+
+import { PointerEvent as ReactPointerEvent, ReactNode, useLayoutEffect, useRef } from "react";
+import { desktopCopy } from "@/content/conversation";
+
+export type WindowRect = { x: number; y: number; w: number; h: number };
+
+type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw" | "move";
+
+type Props = {
+  id: string;
+  title: string;
+  z: number;
+  open: boolean;
+  minimized: boolean;
+  maximized: boolean;
+  rect: WindowRect;
+  className?: string;
+  onFocus: () => void;
+  onClose: () => void;
+  onMinimize: () => void;
+  onToggleMaximize: () => void;
+  onMove: (rect: WindowRect) => void;
+  children: ReactNode;
+};
+
+const MENU = 36;
+const DOCK = 104;
+const MIN_W = 360;
+const MIN_H = 300;
+
+const edges: Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+export function DesktopWindow({
+  title,
+  z,
+  open,
+  minimized,
+  maximized,
+  rect,
+  className = "",
+  onFocus,
+  onClose,
+  onMinimize,
+  onToggleMaximize,
+  onMove,
+  children,
+}: Props) {
+  const nodeRef = useRef<HTMLElement>(null);
+  const live = useRef<WindowRect>(rect);
+  const drag = useRef<{ edge: Edge; ox: number; oy: number; start: WindowRect } | null>(null);
+  const frame = useRef(0);
+
+  function desktopSize() {
+    const parent = nodeRef.current?.closest(".desktop") as HTMLElement | null;
+    if (!parent) return null;
+    return { width: parent.clientWidth, height: parent.clientHeight };
+  }
+
+  function keepInside(next: WindowRect): WindowRect {
+    const size = desktopSize();
+    if (!size) return next;
+    const maxW = Math.max(MIN_W, size.width);
+    const maxH = Math.max(MIN_H, size.height - MENU - DOCK);
+    const w = Math.min(Math.max(MIN_W, next.w), maxW);
+    const h = Math.min(Math.max(MIN_H, next.h), maxH);
+    const maxX = Math.max(0, size.width - w);
+    const maxY = Math.max(MENU, size.height - DOCK - h);
+    const x = Math.min(Math.max(0, next.x), maxX);
+    const y = Math.min(Math.max(MENU, next.y), maxY);
+    return { x, y, w, h };
+  }
+
+  function paint(next: WindowRect) {
+    const el = nodeRef.current;
+    if (!el || maximized) return;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.left = `${next.x}px`;
+    el.style.top = `${next.y}px`;
+    el.style.width = `${next.w}px`;
+    el.style.height = `${next.h}px`;
+  }
+
+  useLayoutEffect(() => {
+    const el = nodeRef.current;
+    if (!el) return;
+    if (maximized) {
+      el.style.left = "0px";
+      el.style.top = `${MENU}px`;
+      el.style.right = "0px";
+      el.style.bottom = `${DOCK}px`;
+      el.style.width = "auto";
+      el.style.height = "auto";
+      return;
+    }
+    if (!drag.current) live.current = keepInside(rect);
+    paint(live.current);
+  });
+
+  if (!open || minimized) return null;
+
+  function resized(edge: Edge, start: WindowRect, dx: number, dy: number): WindowRect {
+    let { x, y, w, h } = start;
+    if (edge.includes("e")) w = Math.max(MIN_W, start.w + dx);
+    if (edge.includes("s")) h = Math.max(MIN_H, start.h + dy);
+    if (edge.includes("w")) {
+      w = Math.max(MIN_W, start.w - dx);
+      x = start.x + (start.w - w);
+    }
+    if (edge.includes("n")) {
+      h = Math.max(MIN_H, start.h - dy);
+      y = start.y + (start.h - h);
+    }
+    return keepInside({ x, y, w, h });
+  }
+
+  function begin(edge: Edge, event: ReactPointerEvent<HTMLElement>) {
+    if (maximized) return;
+    if (edge === "move" && (event.target as HTMLElement).closest("button")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onFocus();
+    const start = { ...live.current };
+    drag.current = { edge, ox: event.clientX, oy: event.clientY, start };
+
+    const move = (native: PointerEvent) => {
+      const current = drag.current;
+      if (!current) return;
+      const dx = native.clientX - current.ox;
+      const dy = native.clientY - current.oy;
+      const next =
+        current.edge === "move"
+          ? keepInside({ ...current.start, x: current.start.x + dx, y: current.start.y + dy })
+          : resized(current.edge, current.start, dx, dy);
+      live.current = next;
+      cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(() => paint(next));
+    };
+
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      drag.current = null;
+      cancelAnimationFrame(frame.current);
+      onMove(live.current);
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  const style = maximized
+    ? { top: MENU, left: 0, right: 0, bottom: DOCK, width: "auto" as const, height: "auto" as const, zIndex: z }
+    : { top: live.current.y, left: live.current.x, width: live.current.w, height: live.current.h, zIndex: z };
+
+  return (
+    <section
+      ref={nodeRef}
+      className={`desk-window ${maximized ? "is-maximized" : "is-floating"} ${className}`}
+      style={style}
+      onMouseDown={onFocus}
+      aria-label={title}
+    >
+      {!maximized &&
+        edges.map((edge) => (
+          <div
+            key={edge}
+            aria-hidden="true"
+            className={`desk-resize desk-resize-${edge}`}
+            onPointerDown={(event) => begin(edge, event)}
+          />
+        ))}
+      <div
+        className="desk-window-titlebar"
+        onDoubleClick={onToggleMaximize}
+        onPointerDown={(event) => begin("move", event)}
+      >
+        <div className="window-controls">
+          <button type="button" className="window-ctrl window-close" onClick={onClose} aria-label={desktopCopy.close}>
+            <span aria-hidden="true">×</span>
+          </button>
+          <button
+            type="button"
+            className="window-ctrl window-minimize"
+            onClick={onMinimize}
+            aria-label={desktopCopy.minimize}
+          >
+            <span aria-hidden="true">−</span>
+          </button>
+          <button
+            type="button"
+            className="window-ctrl window-maximize"
+            onClick={onToggleMaximize}
+            aria-label={maximized ? desktopCopy.restore : desktopCopy.maximize}
+          >
+            <span aria-hidden="true">{maximized ? "↙" : "+"}</span>
+          </button>
+        </div>
+        <strong>{title}</strong>
+        <span aria-hidden="true" />
+      </div>
+      <div className="desk-window-body">{children}</div>
+    </section>
+  );
+}

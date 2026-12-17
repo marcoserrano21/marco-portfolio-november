@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" role="img" aria-label="The Shape of AI Anxiety">
+  <rect width="1200" height="675" fill="#070a06"/>
+  <circle cx="180" cy="120" r="180" fill="#c8f531" opacity=".18"/>
+  <circle cx="980" cy="520" r="220" fill="#4dff9a" opacity=".08"/>
+  <text x="80" y="280" fill="#c8f531" font-family="ui-monospace,monospace" font-size="22" letter-spacing="4">INTERACTIVE ESSAY</text>
+  <text x="80" y="370" fill="#f5f5f5" font-family="system-ui,sans-serif" font-size="72" font-weight="700">The Shape of AI Anxiety</text>
+  <text x="80" y="440" fill="#d6d6d6" font-family="system-ui,sans-serif" font-size="28">Can you still trust what you see?</text>
+</svg>

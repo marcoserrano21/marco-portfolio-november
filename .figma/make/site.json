@@ -1,0 +1,10 @@
+{
+  "description": "A chat-style portfolio helps recruiters and clients explore Marco’s projects and case studies, then contact him through a simple message form.",
+  "robots": {
+    "index": true
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

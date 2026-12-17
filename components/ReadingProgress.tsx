@@ -1,0 +1,42 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { track } from "@/lib/tracking";
+
+export function ReadingProgress({ slug }: { slug: string }) {
+  const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    track("case_study_view", { slug });
+    let sent = false;
+    let frame = 0;
+
+    const update = () => {
+      frame = 0;
+      const next = Math.min(100, (scrollY / Math.max(1, document.body.scrollHeight - innerHeight)) * 100);
+      setProgress(next);
+      if (next >= 75 && !sent) {
+        sent = true;
+        track("case_study_75", { slug });
+      }
+    };
+
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(update);
+    };
+
+    addEventListener("scroll", onScroll, { passive: true });
+    update();
+    return () => {
+      removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [slug]);
+
+  return (
+    <div className="fixed inset-x-0 top-0 z-50 h-1">
+      <div className="h-full bg-[var(--outgoing)]" style={{ width: `${progress}%` }} />
+    </div>
+  );
+}

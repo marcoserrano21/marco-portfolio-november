@@ -1,0 +1,903 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { desktopCopy, desktopNotes, fieldNotes, socialLinks } from "@/content/conversation";
+import { playlist } from "@/content/playlist";
+import { getProject, projects, type Project } from "@/content/projects";
+import { useTheme } from "@/lib/theme";
+import { track } from "@/lib/tracking";
+import { CaseStudyView } from "./CaseStudyView";
+import { Chat } from "./Chat";
+import { ContactForm } from "./ContactForm";
+import { DesktopWindow, type WindowRect } from "./DesktopWindow";
+import { AppIcon, SocialIcon, type AppIconName } from "./Icons";
+import { MusicPlayer, requestPlayTrack } from "./MusicPlayer";
+import { ResumeView } from "./ResumeView";
+
+type AppName = AppIconName;
+type WindowApp = Exclude<AppName, "theme">;
+
+type WinState = {
+  open: boolean;
+  minimized: boolean;
+  maximized: boolean;
+  z: number;
+  rect: WindowRect;
+};
+
+const STORAGE_KEY = "marco-portfolio-v2";
+
+const windowSizes: Record<WindowApp, { w: number; h: number }> = {
+  chat: { w: 660, h: 560 },
+  work: { w: 820, h: 600 },
+  about: { w: 760, h: 580 },
+  contact: { w: 740, h: 540 },
+  resume: { w: 760, h: 600 },
+};
+
+const flagshipProject = getProject("demo-drive-hub")!;
+const moreShippedSlugs: Project["slug"][] = ["realcost", "locked-in", "the-shape-of-ai-anxiety"];
+
+function centeredRect(id: WindowApp, cascade = 0): WindowRect {
+  const { w, h } = windowSizes[id];
+  if (typeof window === "undefined") {
+    return { x: 180 + cascade * 18, y: 64 + cascade * 14, w, h };
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cw = Math.min(w, vw - 40);
+  const ch = Math.min(h, vh - 160);
+  const x = Math.max(20, Math.round((vw - cw) / 2) + cascade * 18);
+  const y = Math.max(52, Math.round((vh - ch - 76) / 2) + cascade * 14);
+  return { x, y, w: cw, h: ch };
+}
+
+function NotesApp({ activeId, onChange }: { activeId: string; onChange: (id: string) => void }) {
+  const note = desktopNotes.find((item) => item.id === activeId) ?? desktopNotes[0];
+  return (
+    <div className="notes-app">
+      <div className="notes-sidebar" role="tablist" aria-label={desktopCopy.notesLabel}>
+        {desktopNotes.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={item.id === note.id}
+            className={`note-tab ${item.id === note.id ? "is-active" : ""}`}
+            onClick={() => onChange(item.id)}
+          >
+            {item.title}
+          </button>
+        ))}
+      </div>
+      <article className="note-paper" role="tabpanel">
+        <div className="note-meta">
+          <p className="note-date">{desktopCopy.notesLabel}</p>
+          {note.readTime ? <span className="note-read-time tabular-nums">· {note.readTime}</span> : null}
+        </div>
+        <h2>{note.title}</h2>
+        <div className="note-body">
+          {note.blocks.map((block, idx) =>
+            block.kind === "heading" ? (
+              <h3 key={`${note.id}-h-${idx}`} className="note-subheading">
+                {block.text}
+              </h3>
+            ) : (
+              <p key={`${note.id}-p-${idx}`}>{block.text}</p>
+            ),
+          )}
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function ProjectsApp({ onOpen }: { onOpen: (slug: Project["slug"]) => void }) {
+  return (
+    <div className="projects-app">
+      <header>
+        <p>Selected work</p>
+        <h2>{desktopCopy.projectsTitle}</h2>
+        <span>{desktopCopy.projectsIntro}</span>
+      </header>
+      <div className="project-app-grid">
+        {projects.map((project, index) => (
+          <article key={project.slug} className="project-app-card">
+            <div className="project-card-top">
+              <span className="project-number tabular-nums">0{index + 1}</span>
+              <div className="project-card-actions">
+                {project.href ? (
+                  <a
+                    href={project.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="project-live-pill"
+                    aria-label={project.hrefLabel ? `${project.hrefLabel}: ${project.title}` : `Open live project: ${project.title}`}
+                  >
+                    {project.hrefLabel ? "Folder" : "Live"} ↗
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => onOpen(project.slug)}
+                  className="project-arrow"
+                  aria-label={`Read case study: ${project.title}`}
+                >
+                  ›
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpen(project.slug)}
+              className="project-card-body text-left"
+            >
+              <h3>{project.title}</h3>
+              <p>{project.summary}</p>
+              <p className="project-metric">{project.metric}</p>
+            </button>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CaseStudyApp({
+  slug,
+  onBack,
+  onContact,
+}: {
+  slug: Project["slug"];
+  onBack: () => void;
+  onContact: () => void;
+}) {
+  const project = getProject(slug)!;
+  return (
+    <div className="desktop-case-study">
+      <CaseStudyView project={project} onBack={onBack} onContact={onContact} />
+    </div>
+  );
+}
+
+function ContactApp() {
+  return (
+    <div className="contact-app lime-contact">
+      <div className="contact-intro">
+        <p>Direct line</p>
+        <h2>{desktopCopy.contactTitle}</h2>
+        <span>{desktopCopy.contactIntro}</span>
+      </div>
+      <ContactForm />
+    </div>
+  );
+}
+
+type CommandEntry = {
+  id: string;
+  group: "Case Studies" | "Notes & Apps" | "On Rotation" | "Appearance";
+  label: string;
+  hint: string;
+  run: () => void;
+};
+
+function CommandPalette({
+  open,
+  onClose,
+  entries,
+}: {
+  open: boolean;
+  onClose: () => void;
+  entries: CommandEntry[];
+}) {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open, onClose]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.hint.toLowerCase().includes(q) ||
+        item.group.toLowerCase().includes(q),
+    );
+  }, [entries, query]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<CommandEntry["group"], CommandEntry[]>();
+    filtered.forEach((item) => {
+      const list = map.get(item.group) ?? [];
+      list.push(item);
+      map.set(item.group, list);
+    });
+    return Array.from(map.entries());
+  }, [filtered]);
+
+  if (!open) return null;
+
+  return (
+    <div className="cmd-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="cmd-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick command palette"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="cmd-input-row">
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Jump to a project, note, song, or theme..."
+            aria-label="Search portfolio commands"
+          />
+          <button type="button" className="cmd-esc tabular-nums" onClick={onClose}>
+            ESC
+          </button>
+        </div>
+        <div className="cmd-list">
+          {grouped.length === 0 ? (
+            <p className="cmd-empty">
+              No matching command. Try &ldquo;Demo Drive&rdquo;, &ldquo;About&rdquo;, or &ldquo;Bleed&rdquo;.
+            </p>
+          ) : (
+            grouped.map(([group, items]) => (
+              <div key={group}>
+                <p className="cmd-group-label">{group}</p>
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="cmd-item"
+                    onClick={() => {
+                      item.run();
+                      onClose();
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    <small>{item.hint}</small>
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function initialWindows(): Record<WindowApp, WinState> {
+  return {
+    chat: { open: false, minimized: false, maximized: false, z: 1, rect: centeredRect("chat", 0) },
+    work: { open: false, minimized: false, maximized: false, z: 1, rect: centeredRect("work", 0) },
+    about: { open: false, minimized: false, maximized: false, z: 1, rect: centeredRect("about", 0) },
+    contact: { open: false, minimized: false, maximized: false, z: 1, rect: centeredRect("contact", 0) },
+    resume: { open: false, minimized: false, maximized: false, z: 1, rect: centeredRect("resume", 0) },
+  };
+}
+
+export function DesktopExperience() {
+  const [theme, toggle] = useTheme();
+  const [wins, setWins] = useState(initialWindows);
+  const [hydrated, setHydrated] = useState(false);
+  const [zTop, setZTop] = useState(10);
+  const [selectedProject, setSelectedProject] = useState<Project["slug"] | null>(null);
+  const [activeNote, setActiveNote] = useState<string>(desktopNotes[0].id);
+  const [fieldNoteIndex, setFieldNoteIndex] = useState(0);
+  const [stageHidden, setStageHidden] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [time, setTime] = useState("");
+
+  useEffect(() => {
+    const updateTime = () =>
+      setTime(new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date()));
+    updateTime();
+    const clock = window.setInterval(updateTime, 30000);
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      if (saved.windows) {
+        setWins((prev) => {
+          const next = { ...prev };
+          (Object.keys(windowSizes) as WindowApp[]).forEach((id) => {
+            const w = saved.windows[id];
+            if (!w) return;
+            next[id] = {
+              ...prev[id],
+              open: !!w.open,
+              minimized: !!w.minimized,
+              maximized: !!w.maximized,
+              rect: w.rect ? { ...centeredRect(id, 0), ...w.rect } : centeredRect(id, 0),
+              z: typeof w.z === "number" ? w.z : prev[id].z,
+            };
+          });
+          return next;
+        });
+        const maxZ = Math.max(
+          10,
+          ...((Object.values(saved.windows) as { z?: number }[]).map((w) => w.z || 0)),
+        );
+        setZTop(maxZ);
+      }
+    } catch {}
+    setHydrated(true);
+    return () => clearInterval(clock);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          ...saved,
+          v: 2,
+          windows: Object.fromEntries(
+            (Object.keys(wins) as WindowApp[]).map((id) => [
+              id,
+              {
+                open: wins[id].open,
+                minimized: wins[id].minimized,
+                maximized: wins[id].maximized,
+                z: wins[id].z,
+                rect: wins[id].rect,
+              },
+            ]),
+          ),
+        }),
+      );
+    } catch {}
+  }, [wins, hydrated]);
+
+  const focused = useMemo<WindowApp | null>(() => {
+    let best: WindowApp | null = null;
+    let z = -1;
+    (Object.keys(wins) as WindowApp[]).forEach((id) => {
+      const w = wins[id];
+      if (w.open && !w.minimized && w.z > z) {
+        z = w.z;
+        best = id;
+      }
+    });
+    return best;
+  }, [wins]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCmdOpen((open) => !open);
+        return;
+      }
+      if (event.key === "Escape" && !cmdOpen && focused) {
+        event.preventDefault();
+        const activeId: WindowApp = focused;
+        setWins((prev) => ({ ...prev, [activeId]: { ...prev[activeId], open: false } }));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cmdOpen, focused]);
+
+  function bumpZ(id: WindowApp) {
+    const next = zTop + 1;
+    setZTop(next);
+    setWins((prev) => {
+      const visibleCount = (Object.keys(prev) as WindowApp[]).filter(
+        (key) => key !== id && prev[key].open && !prev[key].minimized,
+      ).length;
+      const shouldCenter = !prev[id].open;
+      return {
+        ...prev,
+        [id]: {
+          ...prev[id],
+          z: next,
+          minimized: false,
+          open: true,
+          rect: shouldCenter ? centeredRect(id, visibleCount % 3) : prev[id].rect,
+        },
+      };
+    });
+  }
+
+  function returnToStage() {
+    if (!focused) return;
+    setWins((prev) => {
+      const next = { ...prev };
+      (Object.keys(next) as WindowApp[]).forEach((id) => {
+        if (next[id].open && !next[id].minimized) {
+          next[id] = { ...next[id], minimized: true };
+        }
+      });
+      return next;
+    });
+  }
+
+  function openApp(name: AppName) {
+    if (name === "theme") {
+      toggle();
+      track("theme_changed");
+      return;
+    }
+    if (name === "work") {
+      setSelectedProject(null);
+    }
+    bumpZ(name);
+  }
+
+  function openWork(slug: Project["slug"] | null = null) {
+    setSelectedProject(slug);
+    bumpZ("work");
+  }
+
+  function openNote(noteId: string) {
+    setActiveNote(noteId);
+    bumpZ("about");
+  }
+
+  function openContact() {
+    bumpZ("contact");
+  }
+
+  const commandEntries: CommandEntry[] = useMemo(
+    () => [
+      ...projects.map((project) => ({
+        id: `project-${project.slug}`,
+        group: "Case Studies" as const,
+        label: project.title,
+        hint: project.href ? "Case study + live app" : "Case study",
+        run: () => openWork(project.slug),
+      })),
+      ...desktopNotes.map((note) => ({
+        id: `note-${note.id}`,
+        group: "Notes & Apps" as const,
+        label: `Notes: ${note.title}`,
+        hint: note.readTime ?? "Read note",
+        run: () => openNote(note.id),
+      })),
+      {
+        id: "app-chat",
+        group: "Notes & Apps",
+        label: "Open Gon",
+        hint: "Scripted guide",
+        run: () => bumpZ("chat"),
+      },
+      {
+        id: "app-resume",
+        group: "Notes & Apps",
+        label: "Open Resume",
+        hint: "Printable PDF view",
+        run: () => bumpZ("resume"),
+      },
+      {
+        id: "app-contact",
+        group: "Notes & Apps",
+        label: "Message Marco",
+        hint: "Freelance brief or 30-min call",
+        run: () => openContact(),
+      },
+      ...playlist.map((trackItem, idx) => ({
+        id: `track-${trackItem.id}`,
+        group: "On Rotation" as const,
+        label: `Play "${trackItem.title}"`,
+        hint: trackItem.artist,
+        run: () => requestPlayTrack(idx),
+      })),
+      {
+        id: "theme-toggle",
+        group: "Appearance",
+        label: theme === "ios" ? "Switch to Dark Mode" : "Switch to Light Mode",
+        hint: "60/30/10 studio theme",
+        run: () => {
+          toggle();
+          track("theme_changed");
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [theme, zTop],
+  );
+
+  const apps: { name: AppName; label: string; short: string }[] = [
+    { name: "chat", label: desktopCopy.apps.chat, short: "Gon" },
+    { name: "work", label: desktopCopy.apps.work, short: "Projects" },
+    { name: "about", label: desktopCopy.apps.about, short: "Notes" },
+    { name: "contact", label: desktopCopy.apps.contact, short: "Message" },
+    { name: "resume", label: desktopCopy.apps.resume, short: "Resume" },
+    {
+      name: "theme",
+      label: theme === "ios" ? "Switch to dark mode" : "Switch to light mode",
+      short: theme === "ios" ? "Dark" : "Light",
+    },
+  ];
+
+  const moreShippedProjects = moreShippedSlugs.map((slug) => getProject(slug)!);
+  const activeTitle = focused ? desktopCopy.apps[focused] : null;
+  const currentFieldNote = fieldNotes[fieldNoteIndex];
+
+  return (
+    <main className="desktop" id="main">
+      <header className="mac-menu">
+        <div className="menu-left">
+          <button type="button" className="menu-home-btn" onClick={returnToStage} aria-label="Show studio stage">
+            <span className="menu-glyph" aria-hidden="true">
+              M
+            </span>
+            <h1 className="menu-brand">Marco Serrano</h1>
+          </button>
+          {activeTitle ? (
+            <>
+              <span className="menu-sep" aria-hidden="true">
+                /
+              </span>
+              <span className="menu-active">{activeTitle}</span>
+            </>
+          ) : null}
+        </div>
+        <div className="menu-right">
+          <MusicPlayer variant="menubar" />
+          <button
+            type="button"
+            className="menu-cmd-btn"
+            onClick={() => setCmdOpen(true)}
+            aria-label="Open quick command palette"
+          >
+            <span>Jump</span>
+            <kbd>⌘K</kbd>
+          </button>
+          <button type="button" className="menu-status-btn" onClick={openContact}>
+            <span className="status-dot" aria-hidden="true" />
+            <span>Available</span>
+          </button>
+          <span className="menu-clock tabular-nums">{time}</span>
+        </div>
+      </header>
+
+      {/* Stage Hide / Show Control: sits above the Bento grid and reveals the full canvas */}
+      {!focused ? (
+        <div className="stage-toggle-wrap">
+          <button
+            type="button"
+            className="stage-toggle-btn"
+            aria-expanded={!stageHidden}
+            aria-controls="studio-stage-wall"
+            onClick={() => setStageHidden((hidden) => !hidden)}
+          >
+            {stageHidden ? (
+              <>
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.2 10s2.8-5 7.8-5 7.8 5 7.8 5-2.8 5-7.8 5-7.8-5-7.8-5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <circle cx="10" cy="10" r="2.3" stroke="currentColor" strokeWidth="1.6" />
+                </svg>
+                <span>Show stage</span>
+              </>
+            ) : (
+              <>
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 3l14 14M8.3 8.4a2.3 2.3 0 0 0 3.3 3.3M5.6 5.9C3.6 7.3 2.2 10 2.2 10s2.8 5 7.8 5c1.5 0 2.9-.4 4-.9M10 5c4.3 0 7.1 3.7 7.7 4.9-.4.7-1.2 1.8-2.3 2.8"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>Hide stage</span>
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
+
+      {/* Mathematically Centered 12-Column Zero-Redundancy Studio Bento Stage */}
+      <section
+        id="studio-stage-wall"
+        className={`studio-wall ${focused ? "is-receded" : ""} ${stageHidden ? "is-hidden" : ""}`}
+        aria-label="Studio stage"
+        aria-hidden={stageHidden}
+        onClick={focused ? returnToStage : undefined}
+      >
+        <div className="bento-stage" onClick={(event) => { if (!focused) event.stopPropagation(); }}>
+          {/* Tile 1 (7 col): Manifesto + Primary CTAs + Integrated Social Strip */}
+          <article className="bento-card bento-hero">
+            <div className="bento-hero-top">
+              <p className="studio-meta tabular-nums">
+                <span>ORLANDO, FL</span>
+                <span aria-hidden="true">·</span>
+                <span>PRODUCT &amp; UI/UX</span>
+                <span aria-hidden="true">·</span>
+                <span>FULL SAIL &apos;27</span>
+              </p>
+              <p className="studio-headline">
+                I build the <span className="studio-headline-accent">smaller thing</span> that fixes the flow.
+              </p>
+              <p className="studio-sub">
+                I watch how people actually move through a workflow, spot where the process wastes their time, and ship
+                the cleaner interface that gets out of their way.
+              </p>
+            </div>
+            <div className="bento-hero-footer">
+              <div className="bento-hero-actions">
+                <button type="button" className="bento-primary-btn" onClick={openContact}>
+                  Start a brief
+                </button>
+                <button type="button" className="bento-secondary-btn" onClick={() => openNote("about")}>
+                  Read my story
+                </button>
+              </div>
+              <nav className="bento-socials" aria-label="Social links">
+                {socialLinks.map((link) => (
+                  <a
+                    key={link.id}
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={link.label}
+                    title={link.label}
+                  >
+                    <SocialIcon name={link.id} />
+                  </a>
+                ))}
+              </nav>
+            </div>
+          </article>
+
+          {/* Tile 2 (5 col): Flagship Proof (Demo Drive Hub) */}
+          <article className="bento-card bento-proof">
+            <div className="bento-card-head">
+              <span className="bento-kicker">Flagship proof</span>
+              {flagshipProject.href ? (
+                <a
+                  href={flagshipProject.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="project-live-pill"
+                  aria-label="Open live Demo Drive Hub"
+                >
+                  Live ↗
+                </a>
+              ) : null}
+            </div>
+            <div className="bento-proof-copy">
+              <h2>{flagshipProject.title}</h2>
+              <p>Replaced a manual floor whiteboard with a 30 to 60 second shared booking flow across three Orlando locations.</p>
+            </div>
+            <div className="bento-proof-stats" aria-label="Measured outcomes">
+              <div>
+                <strong className="tabular-nums">147</strong>
+                <span>Drives</span>
+              </div>
+              <div>
+                <strong className="tabular-nums">12</strong>
+                <span>Advisors</span>
+              </div>
+              <div>
+                <strong className="tabular-nums">0</strong>
+                <span>Clashes</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="bento-card-link"
+              onClick={() => openWork("demo-drive-hub")}
+            >
+              <span>Read case study</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </article>
+
+          {/* Tile 3 (7 col): Remaining 3 Shipped Live Products */}
+          <article className="bento-card bento-shipped">
+            <div className="bento-card-head">
+              <span className="bento-kicker">More shipped work</span>
+              <button type="button" className="bento-ghost-link" onClick={() => openWork(null)}>
+                All 6 →
+              </button>
+            </div>
+            <div className="bento-shipped-list">
+              {moreShippedProjects.map((project, idx) => (
+                <div key={project.slug} className="bento-shipped-row">
+                  <button
+                    type="button"
+                    className="bento-shipped-main"
+                    onClick={() => openWork(project.slug)}
+                  >
+                    <span className="bento-shipped-idx tabular-nums">0{idx + 2}</span>
+                    <span className="bento-shipped-text">
+                      <strong>{project.title}</strong>
+                      <span>{project.metric}</span>
+                    </span>
+                  </button>
+                  {project.href ? (
+                    <a
+                      href={project.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bento-shipped-live"
+                      aria-label={`Open live project: ${project.title}`}
+                    >
+                      ↗
+                    </a>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </article>
+
+          {/* Tile 4 (5 col): Rotating Field Notes (Pure Wit Engine) */}
+          <aside className="bento-card bento-notes" aria-label="Rotating field notes">
+            <div className="bento-card-head">
+              <span className="studio-note-kicker">
+                <span className="studio-note-dot" aria-hidden="true" />
+                <span>{currentFieldNote.tag}</span>
+              </span>
+              <span className="studio-note-count tabular-nums">
+                0{fieldNoteIndex + 1} / 0{fieldNotes.length}
+              </span>
+            </div>
+            <p className="bento-note-quote">{currentFieldNote.text}</p>
+            <div className="bento-note-actions">
+              <button
+                type="button"
+                className="studio-note-next"
+                onClick={() => setFieldNoteIndex((idx) => (idx + 1) % fieldNotes.length)}
+              >
+                Next note →
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <DesktopWindow
+        id="chat"
+        title={desktopCopy.apps.chat}
+        z={wins.chat.z}
+        open={wins.chat.open}
+        minimized={wins.chat.minimized}
+        maximized={wins.chat.maximized}
+        rect={wins.chat.rect}
+        className="is-chat-window"
+        onFocus={() => bumpZ("chat")}
+        onClose={() => setWins((p) => ({ ...p, chat: { ...p.chat, open: false } }))}
+        onMinimize={() => setWins((p) => ({ ...p, chat: { ...p.chat, minimized: true } }))}
+        onToggleMaximize={() => setWins((p) => ({ ...p, chat: { ...p.chat, maximized: !p.chat.maximized } }))}
+        onMove={(rect) => setWins((p) => ({ ...p, chat: { ...p.chat, rect } }))}
+      >
+        <Chat desktopFrame onOpenProject={(slug) => openWork(slug)} onOpenResume={() => openApp("resume")} />
+      </DesktopWindow>
+
+      <DesktopWindow
+        id="work"
+        title={desktopCopy.apps.work}
+        z={wins.work.z}
+        open={wins.work.open}
+        minimized={wins.work.minimized}
+        maximized={wins.work.maximized}
+        rect={wins.work.rect}
+        className="is-work-window"
+        onFocus={() => bumpZ("work")}
+        onClose={() => setWins((p) => ({ ...p, work: { ...p.work, open: false } }))}
+        onMinimize={() => setWins((p) => ({ ...p, work: { ...p.work, minimized: true } }))}
+        onToggleMaximize={() => setWins((p) => ({ ...p, work: { ...p.work, maximized: !p.work.maximized } }))}
+        onMove={(rect) => setWins((p) => ({ ...p, work: { ...p.work, rect } }))}
+      >
+        {selectedProject ? (
+          <CaseStudyApp slug={selectedProject} onBack={() => setSelectedProject(null)} onContact={openContact} />
+        ) : (
+          <ProjectsApp onOpen={(slug) => setSelectedProject(slug)} />
+        )}
+      </DesktopWindow>
+
+      <DesktopWindow
+        id="about"
+        title={desktopCopy.apps.about}
+        z={wins.about.z}
+        open={wins.about.open}
+        minimized={wins.about.minimized}
+        maximized={wins.about.maximized}
+        rect={wins.about.rect}
+        className="is-about-window"
+        onFocus={() => bumpZ("about")}
+        onClose={() => setWins((p) => ({ ...p, about: { ...p.about, open: false } }))}
+        onMinimize={() => setWins((p) => ({ ...p, about: { ...p.about, minimized: true } }))}
+        onToggleMaximize={() => setWins((p) => ({ ...p, about: { ...p.about, maximized: !p.about.maximized } }))}
+        onMove={(rect) => setWins((p) => ({ ...p, about: { ...p.about, rect } }))}
+      >
+        <NotesApp activeId={activeNote} onChange={setActiveNote} />
+      </DesktopWindow>
+
+      <DesktopWindow
+        id="contact"
+        title={desktopCopy.apps.contact}
+        z={wins.contact.z}
+        open={wins.contact.open}
+        minimized={wins.contact.minimized}
+        maximized={wins.contact.maximized}
+        rect={wins.contact.rect}
+        className="is-contact-window"
+        onFocus={() => bumpZ("contact")}
+        onClose={() => setWins((p) => ({ ...p, contact: { ...p.contact, open: false } }))}
+        onMinimize={() => setWins((p) => ({ ...p, contact: { ...p.contact, minimized: true } }))}
+        onToggleMaximize={() =>
+          setWins((p) => ({ ...p, contact: { ...p.contact, maximized: !p.contact.maximized } }))
+        }
+        onMove={(rect) => setWins((p) => ({ ...p, contact: { ...p.contact, rect } }))}
+      >
+        <ContactApp />
+      </DesktopWindow>
+
+      <DesktopWindow
+        id="resume"
+        title={desktopCopy.apps.resume}
+        z={wins.resume.z}
+        open={wins.resume.open}
+        minimized={wins.resume.minimized}
+        maximized={wins.resume.maximized}
+        rect={wins.resume.rect}
+        className="is-resume-window"
+        onFocus={() => bumpZ("resume")}
+        onClose={() => setWins((p) => ({ ...p, resume: { ...p.resume, open: false } }))}
+        onMinimize={() => setWins((p) => ({ ...p, resume: { ...p.resume, minimized: true } }))}
+        onToggleMaximize={() => setWins((p) => ({ ...p, resume: { ...p.resume, maximized: !p.resume.maximized } }))}
+        onMove={(rect) => setWins((p) => ({ ...p, resume: { ...p.resume, rect } }))}
+      >
+        <div className="resume-app">
+          <ResumeView />
+        </div>
+      </DesktopWindow>
+
+      <nav className="dock" aria-label={desktopCopy.dock}>
+        {apps.map((app) => {
+          const win = app.name === "theme" ? null : wins[app.name];
+          const isOpen = !!win?.open;
+          const isActive = focused === app.name;
+          return (
+            <button
+              key={app.name}
+              type="button"
+              onClick={() => openApp(app.name)}
+              className={`dock-slot ${isActive ? "is-active" : ""} ${isOpen ? "is-open" : ""}`}
+              aria-label={app.label}
+              aria-pressed={app.name === "theme" ? theme === "dark" : isActive}
+            >
+              <span className={`dock-item dock-${app.name}`}>
+                <AppIcon name={app.name} theme={theme} />
+              </span>
+              <span className="dock-label">{app.short}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} entries={commandEntries} />
+    </main>
+  );
+}

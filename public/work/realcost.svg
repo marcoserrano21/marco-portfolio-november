@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="RealCost concept preview">
+  <rect width="1200" height="675" fill="#0f1419"/>
+  <rect x="120" y="90" width="960" height="495" rx="32" fill="#1a222c"/>
+  <text x="180" y="180" font-family="Georgia, serif" font-size="48" fill="#f5f7fb">RealCost</text>
+  <text x="180" y="230" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" fill="#a6adba">What does this actually cost you in time?</text>
+  <rect x="180" y="280" width="360" height="180" rx="24" fill="#243041"/>
+  <text x="210" y="340" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#8fa3c1">Price</text>
+  <text x="210" y="400" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" fill="#fff">$1,200</text>
+  <rect x="580" y="280" width="420" height="180" rx="24" fill="#1767e8"/>
+  <text x="610" y="340" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#d7e6ff">Your time</text>
+  <text x="610" y="400" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" fill="#fff">32 hours</text>
+  <text x="180" y="520" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#8fa3c1">Wages never appear in URLs, analytics events, or share metadata.</text>
+</svg>
